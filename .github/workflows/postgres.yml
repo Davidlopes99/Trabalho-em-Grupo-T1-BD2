@@ -1,0 +1,43 @@
+name: PostgreSQL invoice regression
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  invoice-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: ${{ job.services.postgres.ports[5432] }}
+      PGUSER: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Load Chinook in the disposable service
+        run: psql -X -v ON_ERROR_STOP=1 -d postgres -f Scripts/Chinook_PostgreSql.sql
+      - name: Run and assert all six invoice checks
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -d chinook \
+            -f Scripts/Parte2/04_trigger_invoice_total.sql
+          psql -X -v ON_ERROR_STOP=1 -d chinook \
+            -f Scripts/Parte2/05_testes_invoice_total.sql \
+            -c "DO \$\$ BEGIN IF (SELECT count(*) FROM resultado_testes_invoice_total) <> 6 OR EXISTS (SELECT 1 FROM resultado_testes_invoice_total WHERE situacao IS DISTINCT FROM 'APROVADO') THEN RAISE EXCEPTION 'Invoice regression checks failed'; END IF; END \$\$;"
