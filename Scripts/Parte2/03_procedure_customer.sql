@@ -12,7 +12,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles WHERE rolname = 'usr_customer_app'
     ) THEN
-        CREATE ROLE usr_customer_app LOGIN PASSWORD 'SenhaForte#2025';
+        CREATE ROLE usr_customer_app NOLOGIN;
     END IF;
 END
 $$;
