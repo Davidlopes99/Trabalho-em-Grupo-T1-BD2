@@ -20,8 +20,8 @@ SUM(invoice_line.unit_price * invoice_line.quantity)
 A solução utiliza uma trigger executada após operações de INSERT,
 UPDATE ou DELETE na tabela invoice_line.
 
-Sempre que os itens de uma fatura forem alterados, o total da invoice
-correspondente será recalculado automaticamente.
+O total armazenado é atualizado pela diferença entre o valor antigo e o novo.
+A instalação sincroniza os totais existentes com suas linhas.
 */
 
 
@@ -34,50 +34,32 @@ DROP FUNCTION IF EXISTS trg_recalcula_total_invoice();
 CREATE OR REPLACE FUNCTION trg_recalcula_total_invoice()
 RETURNS TRIGGER AS $$
 DECLARE
-    v_invoice_id INTEGER;
-    v_total NUMERIC(10,2);
+    old_amount NUMERIC := 0;
+    new_amount NUMERIC := 0;
 BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        old_amount := OLD.unit_price * OLD.quantity;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        new_amount := NEW.unit_price * NEW.quantity;
+    END IF;
 
-    IF TG_OP = 'DELETE' THEN
-        v_invoice_id := OLD.invoice_id;
+    IF TG_OP = 'INSERT' THEN
+        UPDATE invoice SET total = total + new_amount WHERE invoice_id = NEW.invoice_id;
+    ELSIF TG_OP = 'DELETE' THEN
+        UPDATE invoice SET total = total - old_amount WHERE invoice_id = OLD.invoice_id;
+    ELSIF OLD.invoice_id = NEW.invoice_id THEN
+        UPDATE invoice SET total = total + new_amount - old_amount WHERE invoice_id = NEW.invoice_id;
     ELSE
-        v_invoice_id := NEW.invoice_id;
+        -- Lock both invoices in key order for a single line move.
+        PERFORM invoice_id FROM invoice
+        WHERE invoice_id IN (OLD.invoice_id, NEW.invoice_id)
+        ORDER BY invoice_id FOR NO KEY UPDATE;
+
+        UPDATE invoice SET total = total - old_amount WHERE invoice_id = OLD.invoice_id;
+        UPDATE invoice SET total = total + new_amount WHERE invoice_id = NEW.invoice_id;
     END IF;
-
-    SELECT COALESCE(
-        SUM(unit_price * quantity),
-        0
-    )
-    INTO v_total
-    FROM invoice_line
-    WHERE invoice_id = v_invoice_id;
-
-
-    UPDATE invoice
-    SET total = v_total
-    WHERE invoice_id = v_invoice_id;
-
-    IF TG_OP = 'UPDATE'
-       AND OLD.invoice_id IS DISTINCT FROM NEW.invoice_id THEN
-
-        SELECT COALESCE(
-            SUM(unit_price * quantity),
-            0
-        )
-        INTO v_total
-        FROM invoice_line
-        WHERE invoice_id = OLD.invoice_id;
-
-        UPDATE invoice
-        SET total = v_total
-        WHERE invoice_id = OLD.invoice_id;
-    END IF;
-
-    IF TG_OP = 'DELETE' THEN
-        RETURN OLD;
-    END IF;
-
-    RETURN NEW;
+    RETURN NULL; -- AFTER triggers ignore the return value.
 END;
 $$ LANGUAGE plpgsql;
 
