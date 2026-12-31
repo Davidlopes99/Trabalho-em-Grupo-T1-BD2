@@ -1,0 +1,7 @@
+# Local logs and temporary SQL outputs
+*.log
+*.tmp
+*.bak
+.env
+.DS_Store
+Thumbs.db
